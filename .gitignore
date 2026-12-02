@@ -1,0 +1,12 @@
+# Секреты — никогда в репозиторий
+.env
+credentials.json
+
+# Python
+__pycache__/
+*.pyc
+venv/
+
+# Служебное
+*.log
+.DS_Store

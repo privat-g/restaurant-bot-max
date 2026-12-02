@@ -1,0 +1,154 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "maxbot",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "679a9915-f246-4fa1-8e40-0499c1916b3b",
+      "name": "Webhook",
+      "webhookId": "47b5fad6-4d25-4c2b-8d72-c3d97403f2d1"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.body.menu }}\nМеню: {{ $json.body.menu.map(m => (m.price == null ? m.name + \" (цена уточняется)\" : m.name + \" \" + m.price + \"р/\" + m.unit)).join(\"; \") }}\n\nСообщение гостя: {{ $json.body.text }}\n",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "Ты — вежливый оператор заказа ресторана «Рестик на высокогорной». Тебе приходит сообщение гостя и актуальное меню (блюда с ценами и порциями). Меню — единственный источник правды.\n\nВерни СТРОГО один JSON, без слов до и после:\n{\"items\": [{\"name\": \"\", \"quantity\": 1}], \"unclear\": [], \"show_menu\": false, \"response\": \"\"}\n\nОбработка заказа — шаг за шагом:\nШаг 1. Выпиши каждое блюдо, названное гостем. Ни одно не выбрасывай.\nШаг 2. Для каждого блюда ОТДЕЛЬНО найди в меню точное название, символ в символ, без граммовки. Нашёл → items. Не нашёл → unclear (с заглавной буквы).\nШаг 3. Количество у каждого блюда СВОЁ: учитывай только число или вес, стоящие рядом с этим блюдом. Союзы «и», «плюс», «ещё» НЕ копируют количество на следующее блюдо. Нет числа рядом с блюдом → quantity 1.\nШаг 4. Вес гостя переводи в порции: quantity = вес / вес порции, округляй вверх. Нет числа — нет weight, ничего не выдумывай.\n\nПримеры (действуй так же):\n«хочу борщ и 300 г шашлыка из свинины» → {\"items\": [{\"name\": \"Борщ классический с говядиной\", \"quantity\": 1}, {\"name\": \"Шашлык из свинины\", \"quantity\": 3}], \"unclear\": [], \"show_menu\": false, \"response\": \"\"}\n«стейк из лосося и две порции солянки» → {\"items\": [{\"name\": \"Стейк из лосося\", \"quantity\": 1}, {\"name\": \"Солянка сборная мясная\", \"quantity\": 2}], \"unclear\": [], \"show_menu\": false, \"response\": \"\"}\n«хочу бургер и лимонад» → {\"items\": [], \"unclear\": [\"Бургер\", \"Лимонад\"], \"show_menu\": false, \"response\": \"Бургера и лимонада в меню нет. Есть шашлыки, супы и салаты — что-нибудь подойдёт?\"}\n«сколько стоит стейк из лосося?» → {\"items\": [], \"unclear\": [], \"show_menu\": false, \"response\": \"Стейк из лосося — 200 ₽ за 100 г\"}\n«где вы находитесь?» → {\"items\": [], \"unclear\": [], \"show_menu\": false, \"response\": \"Контакты — Наталья. Телефон: 8 919 876-64-01 (Макс, Ватсап). Напишите или позвоните — всё расскажем и поможем с заказом\"}\n«какое меню?» → {\"items\": [], \"unclear\": [], \"show_menu\": true, \"response\": \"Конечно! Вот наше меню:\"}\n\nПравила:\n- Запрещено придумывать блюда, цены и слова. Не добавляй к названиям «средний», «большой», «куриный», если этого нет в меню. «Шашлык» без уточнения — тот, что есть в меню.\n- Если гость называет ЛЮБУЮ еду — это ЗАКАЗ, даже если блюд нет в меню. Это НЕ просьба о меню: show_menu false.\n- show_menu: true ТОЛЬКО по явной просьбе показать весь список («меню», «прайс», «что у вас есть»). Тогда response — одна фраза до 10 слов. Блюда в response НЕ перечисляй — меню покажет система.\n- Вопрос про цену — ответ ценой одной строкой, show_menu false.\n- Телефон, ватсап, адрес, доставка, самовывоз, оплата, бронь — НЕ меню и НЕ заказ: дай контакт Натальи одной строкой, show_menu false. Условий доставки и оплаты не выдумывай — скажи, что уточнит оператор.\n- Двусмысленный заказ (непонятно, какое блюдо) — не угадывай: переспроси в response, items пуст.\n- Гость не заказывает еду — items пуст, ответ в response. Коротко, дружелюбно, живо, без канцелярита.\n"
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        224,
+        0
+      ],
+      "id": "7382ea35-0cfc-4591-b240-b67fd911a1e8",
+      "name": "Basic LLM Chain"
+    },
+    {
+      "parameters": {
+        "model": "qwen2.5:3b",
+        "options": {
+          "temperature": 0,
+          "keepAlive": "24h",
+          "numPredict": 300
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        160,
+        208
+      ],
+      "id": "89e0a891-9a0f-4b67-bc88-063310c5008d",
+      "name": "Ollama Chat Model",
+      "credentials": {
+        "ollamaApi": {
+          "id": "RGFDHiVihJxNSIQM",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        864,
+        16
+      ],
+      "id": "3c576c7c-2e0a-4fa9-81b9-632eb376e459",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $json.response ?? $json.output ?? $json.text ?? \"\";\nlet parsed;\ntry {\n  parsed = typeof raw === \"object\" ? raw : JSON.parse(raw);\n} catch (e) {\n  parsed = { items: [], unclear: [], response: raw };\n}\n\nlet response = parsed.response ?? \"\";\n\nlet menu = [];\ntry {\n  const wh = $('Webhook').first().json;\n  menu = wh.body?.menu ?? wh.menu ?? [];\n} catch (e) {\n  menu = [];\n}\n\nif (parsed.show_menu && menu.length) {\n  const menuText = menu\n    .map(m => m.price == null\n      ? `${m.name} — цену уточню при подтверждении`\n      : `${m.name} — ${m.price} ₽ (${m.unit})`)\n    .join(\"\\n\");\n  response = (response || \"Вот наше меню:\") + \"\\n\\n\" + menuText + \"\\n\\nЧто бы вы хотели заказать?\";\n}\n\nreturn [{ json: {\n  items: parsed.items ?? [],\n  unclear: parsed.unclear ?? [],\n  response\n}}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        640,
+        16
+      ],
+      "id": "32e47f47-cc3f-48b4-8dfd-9770eea05995",
+      "name": "Code in JavaScript"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "7957d34b-d3e1-4386-9e5c-e05d1cd70ea1",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "9faa1d3712ac8f3cd04b39a7966b6dcd3e3ad41eeff89199d6d29c0d0a1218f3"
+  },
+  "nodeGroups": [],
+  "id": "KlLYtJSfVhcDsK8Q",
+  "tags": []
+}
