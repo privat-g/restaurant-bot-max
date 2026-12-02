@@ -3,10 +3,15 @@
 credentials.json
 
 # Python
+__pycache__/
+*.pyc
+*.pyc.*
+*.egg-info/
+
 # Виртуальное окружение и IDE
 .venv*/
 .idea/
-
+*.iml
 
 # Служебное
 *.log
