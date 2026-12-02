@@ -3,9 +3,10 @@
 credentials.json
 
 # Python
-__pycache__/
-*.pyc
-venv/
+# Виртуальное окружение и IDE
+.venv*/
+.idea/
+
 
 # Служебное
 *.log
