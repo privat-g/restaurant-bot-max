@@ -1,7 +1,5 @@
 # AI-бот приёма заказов для ресторана в MAX
 
-Лицензия: MIT (см. [LICENSE](LICENSE)).
-
 Python + n8n + локальная LLM (Ollama, qwen2.5:3b). Гибридная архитектура:
 рутину берут на себя регулярки с нулевой задержкой, LLM — только свободный
 текст заказа. Строгий JSON-контракт, страховочный слой валидации поверх
@@ -63,7 +61,7 @@ Sampling Temperature 0,0 — детерминированный JSON. Keep Alive
 ## Производительность
 
 Холодный старт модели — 74 секунды, прогретая — 7,9 секунды на заказ.
-Решение — Keep Alive 24h: модель постоянно в памяти. Executions в n8n
+Решение — Keep Alive 24h: модель постоянно в памяти, Executions в n8n
 показывают разницу наглядно.
 
 ## Найденные и закрытые баги
@@ -95,13 +93,21 @@ Sampling Temperature 0,0 — детерминированный JSON. Keep Alive
 | 9 | `09_orders_sheet.png` | Вкладка «Заказы» в Google Sheets |
 
 ![Диалог в MAX](screenshots/01_dialog_full.png)
+
 ![Уведомление владельцу](screenshots/02_owner_notification.png)
+
 ![Воркфлоу n8n](screenshots/03_n8n_workflow.png)
+
 ![Системный промпт](screenshots/04_system_prompt.png)
+
 ![Конфиг Ollama](screenshots/05_ollama_config.png)
+
 ![Executions](screenshots/06_executions.png)
+
 ![curl-тест](screenshots/07_curl_test.png)
+
 ![Лог консоли](screenshots/08_console_log.png)
+
 ![Журнал заказов](screenshots/09_orders_sheet.png)
 
 ## Стек
@@ -109,13 +115,15 @@ Sampling Temperature 0,0 — детерминированный JSON. Keep Alive
 Python 3.13 · maxapi (MAX Bot API) · n8n · Ollama (qwen2.5:3b) ·
 aiohttp · gspread · Google Sheets API · Docker · VPS
 
+Лицензия: [MIT](LICENSE)
+
 ## Честно о границах
 
-**Умеет:** приём заказа свободной речью, расчёт стоимости, воронка доставки
-и самовывоза, журнал в Google Sheets, уведомление владельцу.
+Умеет: приём заказа обычной речью, расчёт стоимости, воронка доставки и
+самовывоза, журнал заказов, уведомления владельцу.
 
-**Не умеет (в планах):** онлайн-оплата, статусы приготовления, отчёты
-по выручке.
+Не умеет (в планах): онлайн-оплата, статусы приготовления, отчёты для
+владельца, мультиресторанность.
 
 ## Запуск
 
