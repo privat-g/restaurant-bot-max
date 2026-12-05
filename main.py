@@ -1,4 +1,5 @@
 import gspread
+import json
 import os
 import re
 import math
@@ -11,6 +12,10 @@ from maxapi import Bot, Dispatcher, F
 from maxapi.types import MessageCreated
 
 load_dotenv()
+
+# --- Адрес n8n: берём из .env, запасной вариант — localhost (сервер) ---
+
+N8N_URL = os.getenv("N8N_URL")
 
 # --- Google Sheets: загрузка меню ---
 
@@ -156,6 +161,8 @@ ALL_DISHES = list(MENU_PRICES) + MENU_NO_PRICE
 print(f"[МЕНЮ] С ценой: {len(MENU_PRICES)}, без цены: {len(MENU_NO_PRICE)}, "
       f"разделов: {len(MENU_SECTIONS)}")
 
+print(f"[КОНФИГ] n8n: {N8N_URL}")
+
 # Меню уезжает в n8n: печатать его будет Code-узел, модель только ставит флаг
 MENU_PAYLOAD = [
     {"name": MENU_DISPLAY[k], "price": p, "unit": MENU_UNITS.get(k, "порция")}
@@ -192,8 +199,23 @@ DELIVERY_PRICE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Телефон в тексте: «89192141133», «+7 919 214-11-33», «8 (919) 214-11-33».
+# (?<!\d) — префикс не может быть частью большего числа,
+# иначе «Стартовая 17 8915...» склеится как «7 + 8915...»
+PHONE_RE = re.compile(r"(?<!\d)(\+?7|8)[\s\-()]?\d{3}[\s\-()]?\d{3}[\s\-()]?\d{2}[\s\-()]?\d{2}")
+
+
 # Сброс заказа: «заново», «отмена», «сброс»
 RESET_RE = re.compile(r"\b(заново|отмен\w*|сброс\w*)\b", re.IGNORECASE)
+
+# Короткие ответы-реакции без названия блюда: «нет», «не хочу», «неа».
+# Модель не знает контекста («нет» после её же вопроса она не видит),
+# поэтому такие сообщения обрабатываем сами, без поездки в n8n
+SHORT_REFUSAL_RE = re.compile(
+    r"^(нет|не|неа|не хочу|не надо|не буду|не стоит|нет спасибо)[\s!,.]*$",
+    re.IGNORECASE,
+)
+
 
 # Кому отправлять уведомления о заказах (user_id владельца в MAX)
 OWNER_ID = os.getenv("MAXBOT_OWNER_ID", "168487520")
@@ -257,11 +279,16 @@ STOP_WORDS = {"с", "и", "со", "из", "на", "в", "салат", "суп", 
 
 
 def _build_word_counts() -> dict[str, int]:
-    """Сколько блюд меню содержат каждое слово — для взвешивания совпадений."""
+    """Сколько блюд меню содержат каждое слово — для взвешивания совпадений.
+
+    Ключ — приставка из 4 букв: «зеленый» и «зеленым» для бота одно
+    слово, иначе одно и то же упоминание разбивало бы группу кандидатов
+    на две и страховка добавляла бы оба блюда вместо переспроса.
+    """
     counts: dict[str, int] = {}
     for dish in ALL_DISHES:
-        for w in set(re.findall(r"[а-я]+", dish)):
-            counts[w] = counts.get(w, 0) + 1
+        for p in {w[:4] for w in re.findall(r"[а-я]+", dish)}:
+            counts[p] = counts.get(p, 0) + 1
     return counts
 
 
@@ -287,7 +314,7 @@ def find_best_match(query: str, min_score: float = 0.4):
     best, best_score = None, 0.0
     for dish in ALL_DISHES:
         dw = set(re.findall(r"[а-я]+", dish))
-        score = sum(1.0 / WORD_COUNTS.get(w, 1) for w in qw if w in dw) / len(qw)
+        score = sum(1.0 / WORD_COUNTS.get(w[:4], 1) for w in qw if w[:4] in {x[:4] for x in dw}) / len(qw)
         if score > best_score:
             best, best_score = dish, score
     return best if best_score >= min_score else None
@@ -343,62 +370,54 @@ def qty_after(low: str, end_pos: int):
     return int(m.group(1)) if m.group(1) else QTY_WORDS.get(m.group(2).lower(), 1)
 
 
-def text_scan_fallback(text: str, covered: set[str]):
-    """Страховка от потерянных моделью блюд.
+def arbitrate(low: str, claimed: set[str]):
+    """Разбирает заказ по тексту гостя с учётом заявок модели.
 
-    Ищет в тексте гостя упоминания блюд меню, которых нет в заказе.
-    Слово блюда считается найденным, если его первые 4 буквы встречаются
-    в тексте («куриного» = «курицы») — так ловятся разговорные формы.
+    Для каждого блюда меню собирает набор слов, найденных в тексте
+    гостя (по приставкам из 4 букв — терпит падежи и опечатки).
 
-    Слово текста, которое уже «съело» покрытое блюдо («свинные» →
-    колбаски свиные), блокирует кандидатов, совпадающих только через
-    него: «шашлык из свинины» не подбирается к «колбаскам свинным».
-
-    Неоднозначность не угадываем: если одним словом («креветки», «борщ»)
-    называются несколько блюд, просим гостя уточнить.
+    Правила:
+    1. Поглощение: набор слов блюда — подмножество набора другого
+       блюда («борщ» при «зелёный борщ») — блюдо отбрасывается как
+       менее конкретное.
+    2. Одинаковые наборы у нескольких блюд («борщ» и «борщ» без
+       уточнений) — неоднозначность: гостя просим уточнить.
+    3. Уникальный набор — блюдо подтверждено; количество и вес —
+       из текста гостя.
 
     Возвращает (found, ambiguous):
-    found — [(блюдо, количество, граммы|None)],
-    ambiguous — [список блюд-кандидатов для уточнения].
+    found — [(блюдо, qty, grams|None)],
+    ambiguous — [списки блюд-кандидатов].
     """
-    low = norm(text)
     tset = set(re.findall(r"[а-я]+", low))
     weights = text_weights(low)
 
-    # Префиксы слов, уже покрытые заказом: «свин» от колбасок свиных,
-    # «колб» от слова «колбаски» — дальше по ним ничего не подбираем
-    covered_prefixes: set[str] = set()
-    for cdish in covered:
-        covered_prefixes.update(w[:4] for w in matched_words(cdish, tset))
+    mword = {d: matched_words(d, tset) for d in ALL_DISHES}
+    # Наборы из приставок (4 буквы), а не целых слов: «зеленым» и
+    # «зеленый» — один и тот же признак, иначе родственники не
+    # поглощаются и в корзину попадает лишнее
+    pool = {d: {w[:4] for w in mw} for d, mw in mword.items() if mw}
 
-    scored: dict[str, list[str]] = {}
-    for dish in ALL_DISHES:
-        if dish in covered:
-            continue
-        mw = [w for w in matched_words(dish, tset)
-              if w[:4] not in covered_prefixes]
-        if mw:
-            scored[dish] = mw
+    # Менее конкретные кандидаты поглощаются более конкретными
+    absorbed = set()
+    for a in pool:
+        for b in pool:
+            if a != b and pool[a] < pool[b]:
+                absorbed.add(a)
+    for a in absorbed:
+        pool.pop(a)
 
-    # Группируем по самому редкому совпавшему слову — оно сильнее всех
-    # отличает блюдо от соседей по меню
-    groups: dict[str, list[str]] = {}
-    for dish, mw in scored.items():
-        strongest = min(mw, key=lambda w: WORD_COUNTS.get(w, 1))
-        groups.setdefault(strongest, []).append(dish)
+    # Одинаковый набор слов = кандидаты на уточнение
+    groups: dict[tuple, list[str]] = {}
+    for d, mw in pool.items():
+        groups.setdefault(tuple(sorted(mw)), []).append(d)
 
     found, ambiguous = [], []
-    for _word, dishes in groups.items():
-        if len(dishes) == 1:
-            found.append(dishes[0])
-            continue
-        # несколько блюд с тем же словом: у кого совпало больше слов — тот и он
-        best_n = max(len(scored[d]) for d in dishes)
-        winners = [d for d in dishes if len(scored[d]) == best_n]
-        if len(winners) == 1:
-            found.append(winners[0])
+    for group in groups.values():
+        if len(group) == 1:
+            found.append(group[0])
         else:
-            ambiguous.append(dishes)
+            ambiguous.append(group)
 
     result = []
     for dish in found:
@@ -411,8 +430,36 @@ def text_scan_fallback(text: str, covered: set[str]):
                 qty = qty_after(low, key_m.end())
             if qty is None and weights:
                 grams = weight_near(low, dish, weights)
+        # Число больше разумного количества — это вес («полкило» посчитано
+        # как 500 «порций»): переводим в граммы
+        if qty and qty > MAX_PLAUSIBLE_QTY and grams is None:
+            grams = float(qty)
+            qty = 1
+            print(f"[СТРАХОВКА] число {grams:g} у «{dish}» — это вес, считаю как {grams:g} г")
         result.append((dish, qty or 1, grams))
     return result, ambiguous
+
+
+def rescue_json_string(s: str) -> dict:
+    """Достаёт items и unclear из JSON-строки, даже если вокруг мусор.
+
+    Модель иногда кладёт весь свой ответ JSON-строкой в поле response,
+    причём с опечатками на краях — регулярка вырезает массивы напрямую.
+    """
+    out: dict = {}
+    m = re.search(r'"items"\s*:\s*(\[[\s\S]*?\])', s)
+    if m:
+        try:
+            out["items"] = json.loads(m.group(1))
+        except Exception:
+            pass
+    m = re.search(r'"unclear"\s*:\s*(\[[\s\S]*?\])', s)
+    if m:
+        try:
+            out["unclear"] = json.loads(m.group(1))
+        except Exception:
+            pass
+    return out
 
 
 def fix_model_qty(low: str, items: list):
@@ -610,31 +657,56 @@ async def finalize_order(order: dict, method: str, address: str = "", phone: str
     await notify_owner(build_order_text(order, method, address, phone))
 
 
+def resolve_owner_target() -> str | None:
+    """Определяет адресат уведомлений строго по .env.
+
+    MAXBOT_OWNER_CHAT_ID задан → шлём в конкретный чат (самый точный путь).
+    Не задан → берём chat_id из памяти диалогов владельца (появляется
+    после его первого сообщения боту).
+    Возвращает строку параметров для URL или None, если адресат неизвестен.
+    """
+    fixed = os.getenv("MAXBOT_OWNER_CHAT_ID", "").strip()
+    if fixed:
+        return f"chat_id={fixed}"
+    remembered = CHATS.get(OWNER_ID)
+    if remembered:
+        return f"chat_id={remembered}"
+    return None
+
+
 async def notify_owner(text: str):
     """Отправляет сводку заказа владельцу в MAX через Bot API.
 
-    Сначала берём закреплённый chat_id из .env (MAXBOT_OWNER_CHAT_ID) —
-    он переживает перезапуски; память диалогов — запасной путь.
+    Владелец задаётся в .env:
+      MAXBOT_OWNER_ID        — user_id владельца (кто владелец, обязателен);
+      MAXBOT_OWNER_CHAT_ID   — chat_id диалога «владелец ↔ бот» (куда слать).
+    Если chat_id не задан, бот сам его запомнит из первого сообщения
+    владельца и напечатает в консоль — останется скопировать в .env.
     """
-    chat_id = os.getenv("MAXBOT_OWNER_CHAT_ID") or CHATS.get(OWNER_ID)
     token = os.getenv("MAXBOT_TOKEN")
-    if not chat_id:
-        print(f"[УВЕДОМЛЕНИЕ] Чат владельца ({OWNER_ID}) неизвестен. "
-              f"Известные чаты: {list(CHATS)}. Проверьте MAXBOT_OWNER_CHAT_ID "
-              "в .env или напишите боту со своего аккаунта")
+    if not token:
+        print("[УВЕДОМЛЕНИЕ] MAXBOT_TOKEN не найден в .env")
         return
+
+    params = resolve_owner_target()
+    if params is None:
+        print(f"[УВЕДОМЛЕНИЕ] Куда слать владельцу ({OWNER_ID}) неизвестно: "
+              f"MAXBOT_OWNER_CHAT_ID пуст, диалог ещё не начат. "
+              f"Напишите боту со своего аккаунта — chat_id запомнится.")
+        return
+
     try:
         async with aiohttp.ClientSession() as session:
             async with session.post(
-                f"https://platform-api.max.ru/messages?chat_id={chat_id}",
+                f"https://platform-api.max.ru/messages?{params}",
                 headers={"Authorization": token},
                 json={"text": text},
             ) as resp:
+                raw = await resp.text()
                 if resp.status != 200:
-                    raw = await resp.text()
                     print(f"[УВЕДОМЛЕНИЕ] MAX API вернул {resp.status}: {raw[:300]}")
                 else:
-                    print(f"[УВЕДОМЛЕНИЕ] Отправлено владельцу:\n{text}")
+                    print(f"[УВЕДОМЛЕНИЕ] Отправлено владельцу ({params}):\n{text}")
     except Exception as e:
         print(f"[УВЕДОМЛЕНИЕ] Ошибка отправки: {type(e).__name__}: {e}")
 
@@ -671,6 +743,8 @@ async def handle_message(event: MessageCreated):
     chat_id = getattr(getattr(event.message, "recipient", None), "chat_id", None)
     if chat_id:
         CHATS[user_key] = str(chat_id)
+        if user_key == str(os.getenv("MAXBOT_OWNER_ID", "")):
+            print(f"[ЧАТ ВЛАДЕЛЬЦА] chat_id вашего диалога: {chat_id} — впишите его в MAXBOT_OWNER_CHAT_ID")
 
     # Сброс заказа: «заново», «отмена» — начинаем с чистого листа
     if RESET_RE.search(t) and user_key in ORDERS:
@@ -731,7 +805,10 @@ async def handle_message(event: MessageCreated):
         # Шаг «ждём адрес и телефон» (доставка) — любое сообщение считаем
         # ответом гостя
         if pending.get("await_contact"):
-            digits = re.sub(r"\D", "", text)
+            # Сначала ищем телефон по шаблону: цифра дома из адреса
+            # («Великая 35») не должна приклеиться к номеру
+            pm = PHONE_RE.search(text)
+            digits = re.sub(r"\D", "", pm.group(0)) if pm else re.sub(r"\D", "", text)
             # Мобильный номер — 10–11 цифр; короче считаем опечаткой
             if len(digits) >= 10:
                 phone = digits[-11:] if len(digits) == 11 else digits
@@ -760,7 +837,8 @@ async def handle_message(event: MessageCreated):
 
         # Шаг «ждём телефон» (самовывоз)
         if pending.get("await_phone"):
-            digits = re.sub(r"\D", "", text)
+            pm = PHONE_RE.search(text)
+            digits = re.sub(r"\D", "", pm.group(0)) if pm else re.sub(r"\D", "", text)
             if len(digits) >= 10:
                 phone = digits[-11:] if len(digits) == 11 else digits
                 ORDERS.pop(user_key, None)
@@ -810,10 +888,28 @@ async def handle_message(event: MessageCreated):
         await event.message.answer(answer)
         return
 
+    # Короткий отказ («нет», «не хочу») — отвечаем по контексту сами:
+    # с корзиной возвращаем заказ, без корзины — ждём дальше. Модель
+    # контекст не видит и на голое «нет» может сойти в показ меню
+    if len(text) < 20 and SHORT_REFUSAL_RE.match(t.strip()):
+        cur = ORDERS.get(user_key)
+        if (cur and cur.get("cart")
+                and not cur.get("await_contact") and not cur.get("await_phone")):
+            lines, total = render_cart(cur["cart"])
+            answer = ("Хорошо, заказ остаётся прежним:\n" + "\n".join(lines)
+                      + f"\n\nИтого: {total} ₽\nНужна доставка или самовывоз?")
+        else:
+            answer = ("Хорошо! Захотите что-то заказать — напишите «меню» "
+                      "или прямо скажите, что по вкусу 🙂")
+        print(f"[ОТВЕТ БОТА] {answer}")
+        await event.message.answer(answer)
+        return
+
+
     try:
         async with aiohttp.ClientSession() as session:
             async with session.post(
-                "https://161-104-53-79.sslip.io/webhook/maxbot",
+                N8N_URL,
                 json={
                     "text": text,
                     "user_id": user_key,
@@ -830,41 +926,78 @@ async def handle_message(event: MessageCreated):
         return
 
     items = data.get("items", [])
+    model_response = str(data.get("response", "") or "")
+
+    # Страховка: модель положила весь свой ответ JSON-строкой в response —
+    # распаковываем, иначе гость увидит сырой JSON
+    if not items:
+        inner = rescue_json_string(model_response)
+        if inner.get("items"):
+            print("[СТРАХОВКА] Модель вернула JSON строкой в response — распаковал")
+            items = inner["items"]
+
+    # Модель просит показать меню (флаг show_menu) — показываем своё,
+    # без модели: быстрее и без выдуманных цен
+    if not items and data.get("show_menu"):
+        answer = format_menu()
+        print(f"[ОТВЕТ БОТА] {answer}")
+        await event.message.answer(answer)
+        return
 
     if items:
         # Проверяем количества модели: «два» должно стоять перед блюдом
         # (через слово-категорию можно) или сразу после («долма 2 порции»).
         # Большие значения не трогаем — их разберёт parse_item
         fix_model_qty(t, items)
-        weights = text_weights(t)
 
-        # Разрешаем каждую позицию к блюду меню (прямо или нечётко)
-        new_entries = []
-        not_found = []
+        # --- Шаг 1. Позиции модели → блюда меню ---
+        model_resolved, not_found = [], []
         for item in items:
             name, qty, grams = parse_item(item, low=t)
             if name in MENU_PRICES or name in MENU_NO_PRICE:
-                dish = name
+                model_resolved.append((name, qty, grams))
             else:
                 resolved = find_best_match(name)
                 if resolved:
-                    dish = resolved
+                    model_resolved.append((resolved, qty, grams))
                 else:
                     not_found.append(name)
-                    continue
-            # Вес из текста гостя: модель часто игнорирует «500 гр».
-            # Применяем, только если модель свой вес не прислала
-            if grams is None:
-                g = weight_near(t, dish, weights)
-                if g:
-                    grams = g
-                    print(f"[СТРАХОВКА] вес «{grams:g} г» взят из текста гостя для «{dish}»")
-            new_entries.append((dish, qty, grams))
 
-        # Страховка: модель потеряла упомянутое блюдо — ищем в тексте сами.
-        # covered — уже разрешённые блюда: их слова блокируют кандидатов
-        covered = {d for d, _, _ in new_entries}
-        extra, ambiguous = text_scan_fallback(t, covered)
+        # --- Шаг 2. Арбитраж по тексту гостя ---
+        # Заявленные моделью блюда участвуют в арбитраже наравне со
+        # всеми: их наборы слов поглощают «родственников» («зелёный
+        # борщ» не пускает за собой классический), а сами подтверждаются
+        # только если их слова реально есть в тексте
+        claimed = {d for d, _, _ in model_resolved}
+        found_fallback, ambiguous = arbitrate(t, claimed)
+        found_map = {d: (q, g) for d, q, g in found_fallback}
+
+        new_entries, dropped = [], []
+        for dish, qty, grams in model_resolved:
+            if dish in found_map:
+                fq, fg = found_map[dish]
+                # количество и вес — из текста гостя, он главнее модели
+                new_entries.append((dish, fq or qty, grams if grams is not None else fg))
+            else:
+                dropped.append(dish)
+        if dropped:
+            print(f"[СТРАХОВКА] Заявки модели без подтверждения текстом — "
+                  f"отбрасываю: {dropped}")
+
+        # «Не нашлось в меню» оставляем, только если гость называл похожие
+        # слова: иначе это фантомное блюдо от модели
+        tset = set(re.findall(r"[а-я]+", t))
+        real_not_found = []
+        for name in not_found:
+            nw = {w[:4] for w in re.findall(r"[а-я]+", norm(name)) if w not in STOP_WORDS}
+            if any(p in {tw[:4] for tw in tset} for p in nw):
+                real_not_found.append(name)
+            else:
+                print(f"[СТРАХОВКА] Фантом от модели (в меню и в тексте нет): «{name}»")
+
+        # --- Шаг 3. Блюда, найденные только страховкой ---
+        already = {d for d, _, _ in new_entries}
+        extra = [(d, q, g) for d, q, g in found_fallback if d not in already]
         if extra:
             print(f"[СТРАХОВКА] Модель потеряла блюда, добавил по тексту гостя: "
                   f"{[d for d, _, _ in extra]}")
@@ -894,41 +1027,65 @@ async def handle_message(event: MessageCreated):
             else:
                 slot["qty"] += qty
 
-        lines, total = render_cart(cart)
-        answer = ("Добавил к вашему заказу:\n" if merged else "Ваш заказ:\n") + "\n".join(lines)
-        if not_found:
-            answer += "\n\nНе нашёл в меню: " + ", ".join(n.capitalize() for n in not_found)
+        # --- Сборка ответа ---
+        parts = []
+        if cart:
+            lines, total = render_cart(cart)
+            parts.append(("Добавил к вашему заказу:\n" if merged else "Ваш заказ:\n")
+                         + "\n".join(lines))
+        if real_not_found:
+            parts.append("Не нашёл в меню: "
+                         + ", ".join(n.capitalize() for n in real_not_found))
         if ambiguous:
             opts = []
             for group in ambiguous:
                 names = [MENU_DISPLAY.get(d, d) for d in group]
                 opts.append(" или ".join(names))
-            answer += ("\n\nВ меню несколько похожих позиций — уточните, какую добавить: "
-                       + "; ".join(opts))
-        answer += f"\n\nИтого: {total} ₽\nНужна доставка или самовывоз?"
+            parts.append("В меню несколько похожих позиций — уточните, какую добавить: "
+                         + "; ".join(opts))
 
-        # Запоминаем корзину: следующее «доставка/самовывоз» обработаем сами
-        ORDERS[user_key] = {
-            "cart": cart,
-            "total": total,
-            "guest": f"{sender.first_name or ''} {sender.last_name or ''}".strip(),
-            "user_id": user_key,
-            "last_text": t.strip(),
-        }
+        if parts:
+            answer = "\n\n".join(parts)
+            if cart:
+                lines, total = render_cart(cart)
+                answer += f"\n\nИтого: {total} ₽\nНужна доставка или самовывоз?"
+                # Запоминаем корзину: следующее «доставка/самовывоз» обработаем сами
+                ORDERS[user_key] = {
+                    "cart": cart,
+                    "total": total,
+                    "guest": f"{sender.first_name or ''} {sender.last_name or ''}".strip(),
+                    "user_id": user_key,
+                    "last_text": t.strip(),
+                }
+        elif model_response:
+            answer = model_response
+        else:
+            answer = "Подскажите, что именно заказать? Напишите «меню», чтобы посмотреть список блюд 🙂"
     else:
-        answer = data.get("response", "Напишите, что хотите заказать 🙂")
-        # Страховка от срыва модели в показ меню:
-        # — короткий ответ со словом «меню» («Конечно! Вот наше меню:»)
-        # — любой многострочный ответ с ценами (модель вывалила меню сама)
-        if re.search(r"меню", answer, re.IGNORECASE) and len(answer) < 100:
-            answer = ("Полное меню пришлю по слову «меню» 🙂 А пока напишите, "
-                      "что хотите заказать — подскажу цены и посчитаю.")
-        elif "\n" in answer and "₽" in answer:
-            answer = ("Полное меню пришлю по слову «меню» 🙂 А пока напишите, "
-                      "что хотите заказать — подскажу цены и посчитаю.")
+        # Модель вернула сырой JSON вместо текста — гостю его не показываем
+        if model_response.lstrip().startswith("{") or '"items"' in model_response:
+            print("[СТРАХОВКА] Модель ответила сырым JSON — подменяю вежливым текстом")
+            model_response = ""
+        # Если модель честно сообщила об отсутствующих блюдах (unclear) —
+        # её текст не трогаем: фильтр от «срыва в меню» может стереть
+        # нормальный ответ («Суши в меню нет…» содержит слово «меню»)
+        unclear = [str(u).strip() for u in (data.get("unclear") or []) if str(u).strip()]
+        if unclear:
+            answer = model_response or (
+                "Такого в меню нет — напишите «меню», посмотрим, что есть 🙂")
+        else:
+            answer = model_response or "Напишите, что хотите заказать 🙂"
+            # Страховка от срыва модели в показ меню:
+            if re.search(r"меню", answer, re.IGNORECASE) and len(answer) < 100:
+                answer = ("Полное меню пришлю по слову «меню» 🙂 А пока напишите, "
+                          "что хотите заказать — подскажу цены и посчитаю.")
+            elif "\n" in answer and "₽" in answer:
+                answer = ("Полное меню пришлю по слову «меню» 🙂 А пока напишите, "
+                          "что хотите заказать — подскажу цены и посчитаю.")
 
     print(f"[ОТВЕТ БОТА] {answer}")
     await event.message.answer(answer)
+
 
 
 async def main():
