@@ -13,15 +13,25 @@ from maxapi.types import MessageCreated
 
 load_dotenv()
 
-# --- Адрес n8n: берём из .env, запасной вариант — localhost (сервер) ---
-
-N8N_URL = os.getenv("N8N_URL")
-
 # --- Google Sheets: загрузка меню ---
 
 SHEET_ID = os.getenv("SHEET_ID")
+OWNER_ID = os.getenv("MAXBOT_OWNER_ID", "")
+N8N_URL = os.getenv("N8N_URL")
+
+# Жёсткая проверка конфига: без токена, таблицы, владельца и адреса
+# n8n бот молчать не должен — падаем сразу, с понятной подсказкой
+for var, hint in (
+    ("MAXBOT_TOKEN", "токен бота MAX"),
+    ("SHEET_ID", "ID Google-таблицы"),
+    ("MAXBOT_OWNER_ID", "user_id владельца"),
+    ("N8N_URL", "адрес вебхука n8n"),
+):
+    if not os.getenv(var):
+        raise SystemExit(f"[КОНФИГ] {var} не задан — заполните .env ({hint})")
 
 scope = [
+
     "https://spreadsheets.google.com/feeds",
     "https://www.googleapis.com/auth/drive",
 ]
@@ -216,17 +226,6 @@ SHORT_REFUSAL_RE = re.compile(
     re.IGNORECASE,
 )
 
-
-# Кому отправлять уведомления о заказах (user_id владельца в MAX)
-OWNER_ID = os.getenv("MAXBOT_OWNER_ID", "")
-
-# Жёсткая проверка конфига: без токена, таблицы и владельца бот молчать не должен
-if not os.getenv("MAXBOT_TOKEN"):
-    raise SystemExit("[КОНФИГ] MAXBOT_TOKEN не задан — заполните .env")
-if not SHEET_ID:
-    raise SystemExit("[КОНФИГ] SHEET_ID не задан — заполните .env")
-if not OWNER_ID:
-    raise SystemExit("[КОНФИГ] MAXBOT_OWNER_ID не задан — заполните .env (user_id владельца)")
 
 # Память заказа по каждому гостю.
 # Корзина: {"cart": {"борщ...": {"qty": 2, "grams": 0.0}}, "total": 550,
