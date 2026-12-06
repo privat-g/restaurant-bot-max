@@ -70,39 +70,39 @@ LLM может ошибаться в количествах и ценах. По�
 
 ### Диалог в MAX
 
-![Диалог в MAX](screenshots01_dialog_full.png)
+![Диалог в MAX](screenshots/screenshots01_dialog_full.png)
 
 ### Уведомление владельцу
 
-![Уведомление владельцу](screenshots02_owner_notification.png)
+![Уведомление владельцу](screenshots/screenshots02_owner_notification.png)
 
 ### Воркфлоу n8n
 
-![Воркфлоу n8n](screenshots03_n8n_workflow.png)
+![Воркфлоу n8n](screenshots/screenshots03_n8n_workflow.png)
 
 ### Системный промпт
 
-![Системный промпт](screenshots04_system_prompt.png)
+![Системный промпт](screenshots/screenshots04_system_prompt.png)
 
 ### Конфиг модели
 
-![Конфиг модели](screenshots05_ollama_config.png)
+![Конфиг модели](screenshots/screenshots05_ollama_config.png)
 
 ### Executions
 
-![Executions](screenshots06_executions.png)
+![Executions](screenshots/screenshots06_executions.png)
 
 ### Тест вебхука
 
-![Тест вебхука](screenshots07_curl_test.png)
+![Тест вебхука](screenshots/screenshots07_curl_test.png)
 
 ### Лог бота
 
-![Лог бота](screenshots08_console_log.png)
+![Лог бота](screenshots/screenshots08_console_log.png)
 
 ### Таблица заявок
 
-![Таблица заявок](screenshots09_orders_sheet.png)
+![Таблица заявок](screenshots/screenshots09_orders_sheet.png)
 
 ## Запуск
 
@@ -131,3 +131,4 @@ python main.py
 - Авито: https://www.avito.ru/user/5f2fb289763032442f55dc9e5c8a6002/profile?src=sharing
 - VK: https://vk.ru/cynepckuu
 - MAX: https://max.ru/u/f9LHodD0cOILdf6syAG-6hH9NpVSA3uVFTBSxG7ywwlH_EvlvVe6OdBbDr8
+
