@@ -117,7 +117,7 @@ python main.py
 
 ## Демо
 
-Видео работы бота: <!-- вставь ссылку на VK Видео -->
+Видео работы бота: https://vkvideo.ru/video310365276_456239722?pl=310365276_1
 
 ## Коммерческий вариант
 
@@ -131,4 +131,5 @@ python main.py
 - Авито: https://www.avito.ru/user/5f2fb289763032442f55dc9e5c8a6002/profile?src=sharing
 - VK: https://vk.ru/cynepckuu
 - MAX: https://max.ru/u/f9LHodD0cOILdf6syAG-6hH9NpVSA3uVFTBSxG7ywwlH_EvlvVe6OdBbDr8
+
 
