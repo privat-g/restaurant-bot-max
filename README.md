@@ -64,15 +64,15 @@ python main.py
 Видео работы бота: https://vkvideo.ru/video310365276_456239722?pl=310365276_1
 | Кадр | Что показывает |
 |---|---|
-| 01_dialog_full.png | Полный цикл заказа в MAX: привет → меню → заказ → счёт → доставка → подтверждение |
-| 02_owner_notification.png | Уведомление владельцу в личку: сводка заказа с составом и суммой |
-| 03_n8n_workflow.png | Воркфлоу: Webhook → Basic LLM Chain → Code → Respond |
-| 04_system_prompt.png | Системный промпт с few-shot и запретом галлюцинаций |
-| 05_ollama_config.png | Конфиг модели: temperature 0, Keep Alive 24h |
-| 06_executions.png | Executions: холодный старт ~9 с против прогретых 1,5–5 с |
-| 07_curl_test.png | Тест вебхука: строгий JSON-контракт |
-| 08_console_log.png | Лог бота: входящие, страховки, запись заказа |
-| 09_orders_sheet.png | Вкладка «Заказы» в Google Sheets |
+| screenshots01_dialog_full.png | Полный цикл заказа в MAX: привет → меню → заказ → счёт → доставка → подтверждение |
+| screenshots02_owner_notification.png | Уведомление владельцу в личку: сводка заказа с составом и суммой |
+| screenshots03_n8n_workflow.png | Воркфлоу: Webhook → Basic LLM Chain → Code → Respond |
+| screenshots04_system_prompt.png | Системный промпт с few-shot и запретом галлюцинаций |
+| screenshots05_ollama_config.png | Конфиг модели: temperature 0, Keep Alive 24h |
+| screenshots06_executions.png | Executions: холодный старт ~9 с против прогретых 1,5–5 с |
+| screenshots07_curl_test.png | Тест вебхука: строгий JSON-контракт |
+| screenshots08_console_log.png | Лог бота: входящие, страховки, запись заказа |
+| screenshots09_orders_sheet.png | Вкладка «Заказы» в Google Sheets |
 
 ## Коммерческий вариант
 
